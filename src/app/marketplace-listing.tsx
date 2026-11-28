@@ -33,10 +33,33 @@ import {
   setMarketplaceListingSaved,
   submitMarketplaceApplication,
   submitMarketplaceEnquiry,
+  type MarketplaceKind,
   type MarketplaceListing,
 } from '@/lib/marketplace';
 import { useAppColorScheme } from '@/hooks/app-theme';
 import { useMarketplaceCreateSheet } from '@/components/marketplace-create-sheet';
+import { getCachedData, isCachedDataFresh, setCachedData } from '@/lib/data-cache';
+
+const listingCacheMaxAgeMs = 5 * 60 * 1000;
+
+function marketplaceListingCacheKey(id: string) {
+  return `marketplace:listing:${id}`;
+}
+
+function findCachedMarketplaceListing(id: string) {
+  const cachedListing = getCachedData<MarketplaceListing>(marketplaceListingCacheKey(id));
+  if (cachedListing) return cachedListing;
+
+  const kinds: (MarketplaceKind | undefined)[] = [undefined, 'product', 'job', 'service'];
+  for (const kind of kinds) {
+    const listings = getCachedData<MarketplaceListing[]>(
+      `marketplace:listings:${kind ?? 'recommended'}`,
+    );
+    const listing = listings?.find((item) => item.id === id);
+    if (listing) return listing;
+  }
+  return undefined;
+}
 
 export default function MarketplaceListingScreen() {
   const router = useRouter();
@@ -50,7 +73,7 @@ export default function MarketplaceListingScreen() {
   const [isPreview, setIsPreview] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !listingId || !findCachedMarketplaceListing(listingId));
   const [saving, setSaving] = useState(false);
   const [messageVisible, setMessageVisible] = useState(false);
   const [applicationVisible, setApplicationVisible] = useState(false);
@@ -61,9 +84,24 @@ export default function MarketplaceListingScreen() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const cacheKey = listingId ? marketplaceListingCacheKey(listingId) : '';
+    const cachedDetail = listingId
+      ? getCachedData<MarketplaceListing>(marketplaceListingCacheKey(listingId))
+      : undefined;
+    const cachedListing = listingId ? findCachedMarketplaceListing(listingId) : undefined;
+    const cachedDetailIsFresh = Boolean(
+      cachedDetail && isCachedDataFresh(cacheKey, listingCacheMaxAgeMs),
+    );
+    if (cachedListing) {
+      setListing(cachedListing);
+      if (!getCachedData<MarketplaceListing>(cacheKey)) {
+        setCachedData(cacheKey, cachedListing);
+      }
+    } else {
+      setListing(null);
+    }
+    setLoading(!cachedListing);
     setError('');
-    setListing(null);
     setSaved(false);
     setPhotoIndex(0);
     if (!listingId) {
@@ -85,7 +123,9 @@ export default function MarketplaceListingScreen() {
     }
     setIsPreview(false);
     void Promise.all([
-      fetchMarketplaceListing(listingId),
+      !cachedListing || (cachedDetail && !cachedDetailIsFresh)
+        ? fetchMarketplaceListing(listingId)
+        : Promise.resolve(cachedListing),
       supabase.auth.getUser(),
     ]).then(([loaded, { data, error: userError }]) => {
       if (!active) return;
@@ -99,6 +139,7 @@ export default function MarketplaceListingScreen() {
         return;
       }
       setListing(loaded);
+      setCachedData(cacheKey, loaded);
       void recordMarketplaceListingView(loaded.id).catch((viewError: unknown) => {
         showNotice(viewError instanceof Error ? viewError.message : 'Could not record listing view.');
       });
