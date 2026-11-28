@@ -81,7 +81,7 @@ function createNativeThumbnail(uri: string) {
   const thumbnailRequest = new Promise<VideoThumbnail>((resolve, reject) => {
     timeout = setTimeout(() => {
       reject(new Error('Timed out while loading a reel thumbnail.'));
-    }, 15_000);
+    }, 6_000);
     let started = false;
     const generateThumbnail = () => {
       if (started) return;
@@ -133,7 +133,9 @@ function loadThumbnail(uri: string, key: string) {
       return thumbnail;
     })
     .catch((error: unknown) => {
-      console.warn('Could not generate a reel grid thumbnail.', error);
+      if (error instanceof Error && !error.message.startsWith('Timed out')) {
+        console.warn('Could not generate a reel grid thumbnail.', error);
+      }
       return null;
     })
     .finally(() => {

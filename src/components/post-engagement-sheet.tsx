@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  FlatList,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -9,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,6 +20,7 @@ import {
   type PostComment,
   type PostLiker,
 } from '@/lib/post-engagement';
+import { supabase } from '@/lib/supabase';
 
 type PostEngagementSheetProps = {
   postId: string;
@@ -87,6 +88,26 @@ export function PostEngagementSheet({
     };
   }, [mode, postId, reloadKey, visible]);
 
+  useEffect(() => {
+    if (!visible || mode !== 'comments') return;
+    const channel = supabase
+      .channel(`post-comments:${postId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'post_comments',
+          filter: `post_id=eq.${postId}`,
+        },
+        () => setReloadKey((current) => current + 1),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [mode, postId, visible]);
+
   async function submitComment() {
     const body = draft.trim();
     if (!body || isSubmitting) return;
@@ -150,8 +171,9 @@ export function PostEngagementSheet({
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
           {mode === 'comments' ? (
             <>
-              <FlatList
+              <FlashList
                 data={comments}
+                estimatedItemSize={88}
                 keyExtractor={(comment) => comment.id}
                 keyboardShouldPersistTaps="handled"
                 ListEmptyComponent={
@@ -207,8 +229,9 @@ export function PostEngagementSheet({
               </View>
             </>
           ) : (
-            <FlatList
+            <FlashList
               data={likers}
+              estimatedItemSize={72}
               keyExtractor={(liker) => liker.userId}
               ListEmptyComponent={
                 <Text style={[styles.empty, { color: mutedColor }]}>

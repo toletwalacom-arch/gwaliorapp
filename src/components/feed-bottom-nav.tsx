@@ -1,18 +1,20 @@
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { House, Inbox, Plus, UserRound, UsersRound } from 'lucide-react-native';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
+import { House, Inbox, Plus, Store, UserRound } from 'lucide-react-native';
 import { useAppColorScheme } from '@/hooks/app-theme';
+import { useMarketplaceCreateSheet } from '@/components/marketplace-create-sheet';
 
 const navigationItems = [
   { label: 'Home', Icon: House },
-  { label: 'Friends', Icon: UsersRound },
+  { label: 'Market', Icon: Store },
   { label: 'Create', Icon: Plus },
   { label: 'Inbox', Icon: Inbox },
   { label: 'Profile', Icon: UserRound },
 ] as const;
 
 type FeedBottomNavProps = {
-  activeTab: 'Home' | 'Inbox' | 'Profile';
+  activeTab: 'Home' | 'Market' | 'Inbox' | 'Profile';
   onNotice: (message: string) => void;
   onHome?: () => void;
   onCreate?: () => void;
@@ -30,6 +32,7 @@ export function FeedBottomNav({
 }: FeedBottomNavProps) {
   const router = useRouter();
   const scheme = useAppColorScheme();
+  const { openCreateSheet } = useMarketplaceCreateSheet();
   const isDark = variant ? variant === 'dark' : scheme === 'dark';
 
   function handlePress(label: string) {
@@ -38,11 +41,16 @@ export function FeedBottomNav({
       else router.replace('/feed');
     } else if (label === 'Create') {
       if (onCreate) onCreate();
+      else if (activeTab === 'Market') {
+        openCreateSheet();
+      }
       else router.push({ pathname: '/feed', params: { createPost: '1' } });
     } else if (label === 'Inbox') {
       if (activeTab !== 'Inbox') router.push('/inbox');
     } else if (label === 'Profile') {
       router.push('/profile');
+    } else if (label === 'Market') {
+      if (activeTab !== 'Market') router.push('/marketplace');
     } else {
       onNotice(label === 'Create' ? 'Create a post is coming soon' : `${label} is coming soon`);
     }
@@ -79,7 +87,23 @@ export function FeedBottomNav({
               pressed && styles.pressed,
             ]}>
             {isSelected && !isCreate ? (
-              <View style={[styles.activeMarker, isDark && styles.activeMarkerDark]} />
+              <View style={styles.activeMarker}>
+                <Svg width="100%" height="100%">
+                  <Defs>
+                    <SvgLinearGradient id={`bottom-nav-marker-${item.label}`} x1="0%" y1="0%" x2="100%" y2="0%">
+                      <Stop offset="0%" stopColor="#246BDE" />
+                      <Stop offset="55%" stopColor="#28A56A" />
+                      <Stop offset="100%" stopColor="#E58B32" />
+                    </SvgLinearGradient>
+                  </Defs>
+                  <Rect
+                    width="100%"
+                    height="100%"
+                    rx={2}
+                    fill={`url(#bottom-nav-marker-${item.label})`}
+                  />
+                </Svg>
+              </View>
             ) : null}
             <View
               style={[
@@ -113,7 +137,7 @@ const styles = StyleSheet.create({
   bottomBar: {
     position: 'absolute',
     right: 0,
-    zIndex: 2,
+    zIndex: 20,
     overflow: 'visible',
     height: 76,
     left: 0,
@@ -155,13 +179,9 @@ const styles = StyleSheet.create({
   activeMarker: {
     position: 'absolute',
     top: 1,
-    width: 16,
+    width: 22,
     height: 2,
     borderRadius: 1,
-    backgroundColor: '#246BDE',
-  },
-  activeMarkerDark: {
-    backgroundColor: '#F6A44B',
   },
   iconWrap: {
     width: 34,
@@ -184,6 +204,9 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   createIconWrapDark: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#F5A13A',
     shadowColor: '#E8A33D',
   },

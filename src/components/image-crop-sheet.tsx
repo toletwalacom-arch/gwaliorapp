@@ -11,6 +11,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppColorScheme } from '@/hooks/app-theme';
 
 type ImageCropSheetProps = {
   imageUri: string;
@@ -35,6 +36,7 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export function ImageCropSheet({ imageUri, visible, onClose, onComplete }: ImageCropSheetProps) {
+  const isDark = useAppColorScheme() === 'dark';
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const maxFrameWidth = Math.max(180, (windowHeight - insets.top - insets.bottom - 220) * cropAspectRatio);
@@ -185,13 +187,20 @@ export function ImageCropSheet({ imageUri, visible, onClose, onComplete }: Image
       statusBarTranslucent
       transparent
       visible={visible}>
-      <GestureHandlerRootView style={styles.overlay}>
-        <View style={[styles.sheet, { paddingTop: insets.top + 16, paddingBottom: Math.max(18, insets.bottom) }]}>
+      <GestureHandlerRootView style={[styles.overlay, { backgroundColor: isDark ? 'rgba(0,0,0,0.94)' : 'rgba(246,248,252,0.98)' }]}>
+        <View style={[
+          styles.sheet,
+          {
+            paddingTop: insets.top + 16,
+            paddingBottom: Math.max(18, insets.bottom),
+            backgroundColor: isDark ? '#171717' : '#FFFFFF',
+          },
+        ]}>
           <View style={styles.header}>
             <Pressable accessibilityLabel="Cancel image adjustment" onPress={onClose} style={styles.headerAction}>
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={[styles.cancelText, { color: isDark ? '#FFFFFF' : '#202B3C' }]}>Cancel</Text>
             </Pressable>
-            <Text style={styles.title}>Adjust image</Text>
+            <Text style={[styles.title, { color: isDark ? '#FFFFFF' : '#202B3C' }]}>Edit Photo</Text>
             <Pressable
               accessibilityLabel="Apply image crop"
               disabled={!sourceSize || isSaving}
@@ -202,9 +211,9 @@ export function ImageCropSheet({ imageUri, visible, onClose, onComplete }: Image
               </Text>
             </Pressable>
           </View>
-          <Text style={styles.instruction}>Drag to position the image. Pinch to zoom in or out.</Text>
+          <Text style={[styles.instruction, { color: isDark ? '#C6CBD3' : '#77849A' }]}>Drag to position the image. Pinch to zoom in or out.</Text>
           <GestureDetector gesture={cropGesture} touchAction="none">
-            <View onLayout={handleFrameLayout} style={[styles.frame, { width: frameWidth, height: frameHeight }]}>
+            <View onLayout={handleFrameLayout} style={[styles.frame, { width: frameWidth, height: frameHeight, backgroundColor: isDark ? '#171A20' : '#E8EDF5' }]}>
               <ExpoImage
                 contentFit="fill"
                 source={{ uri: imageUri }}
@@ -221,7 +230,7 @@ export function ImageCropSheet({ imageUri, visible, onClose, onComplete }: Image
                     : styles.initialCropImage,
                 ]}
               />
-              <View pointerEvents="none" style={styles.cropBorder} />
+              <View pointerEvents="none" style={[styles.cropBorder, { borderColor: isDark ? 'rgba(255,255,255,0.72)' : 'rgba(32,43,60,0.42)' }]} />
             </View>
           </GestureDetector>
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}

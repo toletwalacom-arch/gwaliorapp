@@ -6,6 +6,7 @@ import {
   Animated as NativeAnimated,
   FlatList,
   PanResponder,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,6 +17,7 @@ import {
   type FlatListProps,
   useWindowDimensions,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { Image as ExpoImage } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { Bell, Bookmark, Heart, MoreVertical, Search, Send } from 'lucide-react-native';
@@ -25,6 +27,7 @@ import { PostViewer } from '@/components/post-viewer';
 import { PostComposer } from '@/components/post-composer';
 import { PostVideo } from '@/components/post-video';
 import { PostEngagementSheet } from '@/components/post-engagement-sheet';
+import { FeedbackState } from '@/components/ui/feedback-state';
 import Animated from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,6 +52,7 @@ import {
   setPostLiked,
   type PostEngagementSummary,
 } from '@/lib/post-engagement';
+import { supabase } from '@/lib/supabase';
 
 const colors = {
   background: '#F6F8FC',
@@ -63,6 +67,7 @@ const colors = {
 const feedPageSize = 8;
 const persistedFeedPageLimit = feedPageSize * 3;
 const cachedMediaMaxAgeMs = 20 * 60 * 60 * 1000;
+let liveFeedChannelInstance = 0;
 
 const stories = [
   {
@@ -372,7 +377,14 @@ const ReelPage = memo(function ReelPage({
   return (
     <View style={[styles.reelPage, { height }]}>
       {post.videoUrl ? (
-        <PostVideo active={active} muted={false} uri={post.videoUrl} style={StyleSheet.absoluteFill} />
+        <PostVideo
+          active={active}
+          muted={false}
+          posterUri={post.image || undefined}
+          uri={post.videoUrl}
+          surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+          style={StyleSheet.absoluteFill}
+        />
       ) : (
         <ExpoImage
           source={{ uri: post.image }}
@@ -508,6 +520,7 @@ const ReelPage = memo(function ReelPage({
 
 type FeedPostCardProps = {
   post: FeedPost;
+  isDark: boolean;
   activeVideo: boolean;
   liked: boolean;
   likeCount: string;
@@ -521,6 +534,7 @@ type FeedPostCardProps = {
 
 const FeedPostCard = memo(function FeedPostCard({
   post,
+  isDark,
   activeVideo,
   liked,
   likeCount,
@@ -531,18 +545,52 @@ const FeedPostCard = memo(function FeedPostCard({
   onLike,
   onOpenComments,
 }: FeedPostCardProps) {
+  const contentIconColor = isDark ? '#F0F2F5' : colors.ink;
+
   return (
     <View style={styles.animatedPost}>
       <View style={styles.postCard}>
+        <View style={styles.postHeader}>
+          <Pressable
+            accessibilityLabel={`View ${post.name}'s profile`}
+            accessibilityRole="button"
+            onPress={() => onOpenAuthor(post.handle)}
+            style={styles.authorIdentity}>
+            <ExpoImage
+              source={{ uri: post.avatar }}
+              style={styles.authorAvatar}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={240}
+            />
+            <View style={styles.authorCopy}>
+              <View style={styles.authorNameRow}>
+                <Text style={styles.authorName}>{post.name}</Text>
+                <Text style={styles.verified}>●</Text>
+              </View>
+              <Text style={styles.authorHandle}>
+                {post.handle} · {post.time}
+              </Text>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="More post options"
+            accessibilityRole="button"
+            onPress={() => onNotice('More post options')}
+            style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}>
+            <MoreVertical color={contentIconColor} size={19} strokeWidth={1.8} />
+          </Pressable>
+        </View>
+
         <View
           style={[
             styles.postImageContainer,
             !post.image && !post.videoUrl && styles.textOnlyPostContainer,
           ]}>
-          {post.image ? (
+          {post.image && !post.videoUrl ? (
             <ExpoImage
               source={{ uri: post.image }}
-              style={[StyleSheet.absoluteFill, styles.postImage]}
+              style={StyleSheet.absoluteFill}
               contentFit="cover"
               cachePolicy="memory-disk"
               transition={180}
@@ -552,6 +600,7 @@ const FeedPostCard = memo(function FeedPostCard({
             <PostVideo
               active={activeVideo}
               muted
+              posterUri={post.image || undefined}
               uri={post.videoUrl}
               style={StyleSheet.absoluteFill}
             />
@@ -562,68 +611,9 @@ const FeedPostCard = memo(function FeedPostCard({
             onPress={() => onOpenPost(post.id)}
             style={styles.openPost}
           />
-          <Svg
-            pointerEvents="none"
-            style={styles.imageShade}
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient
-                id={`post-top-${post.id}`}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="100"
-                gradientUnits="userSpaceOnUse">
-                <Stop offset="0" stopColor="#10213A" stopOpacity="0.34" />
-                <Stop offset="0.65" stopColor="#10213A" stopOpacity="0" />
-              </LinearGradient>
-              <LinearGradient
-                id={`post-bottom-${post.id}`}
-                x1="0"
-                y1="35"
-                x2="0"
-                y2="100"
-                gradientUnits="userSpaceOnUse">
-                <Stop offset="0" stopColor="#101A2B" stopOpacity="0" />
-                <Stop offset="1" stopColor="#101A2B" stopOpacity="0.64" />
-              </LinearGradient>
-            </Defs>
-            <Rect width="100" height="100" fill={`url(#post-top-${post.id})`} />
-            <Rect width="100" height="100" fill={`url(#post-bottom-${post.id})`} />
-          </Svg>
-          <View style={styles.postTopRow}>
-            <Pressable
-              accessibilityLabel={`View ${post.name}'s profile`}
-              accessibilityRole="button"
-              onPress={() => onOpenAuthor(post.handle)}
-              style={styles.authorChip}>
-              <ExpoImage
-                source={{ uri: post.avatar }}
-                style={styles.authorAvatar}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                transition={240}
-              />
-              <View>
-                <View style={styles.authorNameRow}>
-                  <Text style={styles.authorName}>{post.name}</Text>
-                  <Text style={styles.verified}>●</Text>
-                </View>
-                <Text style={styles.authorHandle}>
-                  {post.handle} · {post.time}
-                </Text>
-              </View>
-            </Pressable>
-            <Pressable
-              accessibilityLabel="More post options"
-              accessibilityRole="button"
-              onPress={() => onNotice('More post options')}
-              style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}>
-              <MoreVertical color={colors.white} size={20} strokeWidth={1.8} />
-            </Pressable>
-          </View>
+        </View>
 
+        <View style={styles.postFooter}>
           <View style={styles.postActions}>
             <Pressable
               accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
@@ -631,9 +621,9 @@ const FeedPostCard = memo(function FeedPostCard({
               onPress={() => onLike(post.id)}
               style={({ pressed }) => [styles.postAction, pressed && styles.pressed]}>
               <Heart
-                color={liked ? '#FF5268' : colors.white}
+                color={liked ? '#FF5268' : contentIconColor}
                 fill={liked ? '#FF5268' : 'transparent'}
-                size={26}
+                size={21}
                 strokeWidth={1.8}
               />
               <Text style={styles.actionCount}>{likeCount}</Text>
@@ -643,7 +633,7 @@ const FeedPostCard = memo(function FeedPostCard({
               accessibilityRole="button"
               onPress={() => onOpenComments(post)}
               style={({ pressed }) => [styles.postAction, pressed && styles.pressed]}>
-              <CommentIcon color={colors.white} size={25} />
+              <CommentIcon color={contentIconColor} size={20} />
               <Text style={styles.actionCount}>{commentCount}</Text>
             </Pressable>
             <Pressable
@@ -651,15 +641,17 @@ const FeedPostCard = memo(function FeedPostCard({
               accessibilityRole="button"
               onPress={() => onNotice('Sharing is coming soon')}
               style={({ pressed }) => [styles.postAction, pressed && styles.pressed]}>
-              <Send color={colors.white} size={24} strokeWidth={1.8} />
+              <Send color={contentIconColor} size={19} strokeWidth={1.8} />
               <Text style={styles.actionCount}>{post.shares}</Text>
             </Pressable>
           </View>
+        </View>
 
-          <View style={styles.postCaption}>
-            <View style={styles.captionRule} />
-            <Text style={styles.captionText}>{post.caption}</Text>
-          </View>
+        <View style={styles.postCaption}>
+          <Text style={styles.captionText}>
+            <Text style={styles.captionAuthor}>{post.name} </Text>
+            {post.caption}
+          </Text>
         </View>
       </View>
     </View>
@@ -719,7 +711,7 @@ export default function FeedScreen() {
   const appPreloadStartedRef = useRef(false);
   const publishedPostsRef = useRef(publishedPosts);
   publishedPostsRef.current = publishedPosts;
-  const feedListRef = useRef<FlatList<FeedPost>>(null);
+  const feedListRef = useRef<FlashList<FeedPost>>(null);
   const reelsListRef = useRef<FlatList<FeedPost>>(null);
   const feedScrollOffsetRef = useRef(0);
   const pullDistance = useRef(new NativeAnimated.Value(0)).current;
@@ -734,6 +726,7 @@ export default function FeedScreen() {
     extrapolate: 'clamp',
   });
   const isLoadingMorePostsRef = useRef(false);
+  const [isLoadingMorePosts, setIsLoadingMorePosts] = useState(false);
   const [hasMorePosts, setHasMorePosts] = useState(
     () => getCachedData<boolean>('feed:has-more') ?? true,
   );
@@ -809,6 +802,9 @@ export default function FeedScreen() {
       );
       if (lastVisibleIndex >= 0) {
         void prefetchPostImages(publishedPostsRef.current.slice(lastVisibleIndex + 1, lastVisibleIndex + 5));
+        if (lastVisibleIndex >= publishedPostsRef.current.length - 4) {
+          void loadMorePosts();
+        }
       }
     },
   ).current;
@@ -819,6 +815,9 @@ export default function FeedScreen() {
       if (!visibleReel || typeof visibleReel.index !== 'number') return;
       setActiveReelIndex(visibleReel.index);
       void prefetchPostImages(reelPostsRef.current.slice(visibleReel.index + 1, visibleReel.index + 4));
+      if (visibleReel.index >= reelPostsRef.current.length - 3) {
+        void loadMorePosts();
+      }
     },
   ).current;
 
@@ -1003,6 +1002,44 @@ export default function FeedScreen() {
   }, [refreshPublishedPosts]);
 
   useEffect(() => {
+    let active = true;
+    const liveFeedChannel = supabase.channel(`live-feed-updates:${++liveFeedChannelInstance}`);
+    liveFeedChannel
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'posts' },
+        () => {
+          if (active) void refreshPublishedPosts({ showNewPosts: true });
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'post_likes' },
+        (payload) => {
+          const postId =
+            (payload.new as { post_id?: string } | null)?.post_id
+            ?? (payload.old as { post_id?: string } | null)?.post_id;
+          if (active && postId) void refreshPostEngagement([postId]);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'post_comments' },
+        (payload) => {
+          const postId =
+            (payload.new as { post_id?: string } | null)?.post_id
+            ?? (payload.old as { post_id?: string } | null)?.post_id;
+          if (active && postId) void refreshPostEngagement([postId]);
+        },
+      )
+      .subscribe();
+    return () => {
+      active = false;
+      void supabase.removeChannel(liveFeedChannel);
+    };
+  }, [refreshPostEngagement, refreshPublishedPosts]);
+
+  useEffect(() => {
     const postIds = publishedPosts
       .filter((post) => post.isPublished && !engagementByPost[post.id])
       .map((post) => post.id);
@@ -1078,6 +1115,7 @@ export default function FeedScreen() {
   const loadMorePosts = useCallback(async () => {
     if (isLoadingMorePostsRef.current || !hasMorePostsRef.current) return;
     isLoadingMorePostsRef.current = true;
+    setIsLoadingMorePosts(true);
     try {
       const currentPosts = publishedPostsRef.current;
       const oldestPost = currentPosts[currentPosts.length - 1];
@@ -1130,6 +1168,7 @@ export default function FeedScreen() {
       showNotice(error instanceof Error ? error.message : 'Could not load more posts.');
     } finally {
       isLoadingMorePostsRef.current = false;
+      setIsLoadingMorePosts(false);
     }
   }, [prefetchPostImages, showNotice, updateHasMorePosts]);
 
@@ -1304,10 +1343,6 @@ export default function FeedScreen() {
     <SafeAreaView
       {...pullResponder.panHandlers}
       edges={['bottom']}
-      onLayout={({ nativeEvent }) => {
-        const height = nativeEvent.layout.height;
-        setViewportHeight((current) => (current === height ? current : height));
-      }}
       style={[
         styles.safeArea,
         isDark && styles.darkScreen,
@@ -1323,6 +1358,22 @@ export default function FeedScreen() {
           isReels && styles.reelsHeader,
           { paddingTop: insets.top + 10 },
         ]}>
+        {isDark && !isReels ? (
+          <Svg
+            pointerEvents="none"
+            preserveAspectRatio="none"
+            style={styles.headerGradient}
+            viewBox="0 0 100 200">
+            <Defs>
+              <LinearGradient id="feed-header-background" x1="0%" y1="0%" x2="0%" y2="100%">
+                <Stop offset="0%" stopColor="#F6A44B" stopOpacity="0.34" />
+                <Stop offset="48%" stopColor="#F6A44B" stopOpacity="0.12" />
+                <Stop offset="100%" stopColor="#080808" stopOpacity="0" />
+              </LinearGradient>
+            </Defs>
+            <Rect width="100" height="200" fill="url(#feed-header-background)" />
+          </Svg>
+        ) : null}
         <View
           onLayout={({ nativeEvent }) => {
             const height = nativeEvent.layout.height;
@@ -1533,6 +1584,10 @@ export default function FeedScreen() {
           onMomentumScrollEnd={({ nativeEvent }) => {
             setActiveReelIndex(Math.round(nativeEvent.contentOffset.y / reelPageHeight));
           }}
+          onLayout={({ nativeEvent }) => {
+            const height = nativeEvent.layout.height;
+            setViewportHeight((current) => (current === height ? current : height));
+          }}
           onScroll={({ nativeEvent }) => {
             feedScrollOffsetRef.current = nativeEvent.contentOffset.y;
           }}
@@ -1540,27 +1595,41 @@ export default function FeedScreen() {
           viewabilityConfig={feedViewabilityConfig}
           removeClippedSubviews={false}
           ListEmptyComponent={
-            <View style={styles.emptyFeed}>
-              <Text style={styles.emptyFeedTitle}>
-                {feedLoadError ? 'Could not refresh reels' : feedInitialLoadComplete ? 'No reels to show yet' : 'Loading reels...'}
-              </Text>
-              {feedLoadError ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void refreshPublishedPosts()}
-                  style={styles.emptyFeedButton}>
-                  <Text style={styles.emptyFeedButtonText}>Try again</Text>
-                </Pressable>
-              ) : null}
-              {feedInitialLoadComplete && hasMorePosts ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void loadMorePosts()}
-                  style={styles.emptyFeedButton}>
-                  <Text style={styles.emptyFeedButtonText}>Find more reels</Text>
-                </Pressable>
-              ) : null}
-            </View>
+            <FeedbackState
+              loading={!feedLoadError && (
+                !feedInitialLoadComplete || isLoadingMorePosts || isRefreshingFeed
+              )}
+              title={
+                feedLoadError
+                  ? 'Could not refresh reels'
+                  : isRefreshingFeed
+                    ? 'Refreshing reels...'
+                  : isLoadingMorePosts
+                    ? 'Finding reels...'
+                    : feedInitialLoadComplete
+                      ? 'No reels to show yet'
+                      : 'Loading reels...'
+              }
+              description={
+                feedLoadError
+                  ? 'Check your connection and try again.'
+                  : feedInitialLoadComplete
+                    ? 'Videos from your community will show up here.'
+                    : 'Loading videos from your community.'
+              }
+              actionLabel={isLoadingMorePosts || isRefreshingFeed
+                ? undefined
+                : feedLoadError
+                  ? 'Try again'
+                  : hasMorePosts
+                    ? 'Find more reels'
+                    : undefined}
+              onAction={isLoadingMorePosts || isRefreshingFeed
+                ? undefined
+                : feedLoadError
+                  ? () => void refreshFeed()
+                  : () => void loadMorePosts()}
+            />
           }
           renderItem={({ item: post, index }) => (
             <ReelPage
@@ -1584,11 +1653,12 @@ export default function FeedScreen() {
           windowSize={3}
         />
       ) : (
-      <FlatList
+      <FlashList
         ref={feedListRef}
         key="feed-list"
         data={feedPosts}
         keyExtractor={(post) => post.id}
+        estimatedItemSize={520}
         initialNumToRender={3}
         maxToRenderPerBatch={4}
         windowSize={5}
@@ -1602,28 +1672,43 @@ export default function FeedScreen() {
         onEndReached={() => void loadMorePosts()}
         onEndReachedThreshold={1.2}
         ListEmptyComponent={
-          <View style={styles.emptyFeed}>
-            <Text style={styles.emptyFeedTitle}>
-              {feedLoadError ? 'Could not refresh your feed' : feedInitialLoadComplete ? 'Your feed is all caught up' : 'Loading your feed...'}
-            </Text>
-            {feedLoadError ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void refreshPublishedPosts()}
-                style={styles.emptyFeedButton}>
-                <Text style={styles.emptyFeedButtonText}>Try again</Text>
-              </Pressable>
-            ) : null}
-            {feedInitialLoadComplete ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setIsComposerVisible(true)}
-                style={styles.emptyFeedButton}>
-                <Text style={styles.emptyFeedButtonText}>Create a post</Text>
-              </Pressable>
-            ) : null}
-          </View>
+          <FeedbackState
+            loading={!feedLoadError && (!feedInitialLoadComplete || isRefreshingFeed)}
+            title={
+              feedLoadError
+                ? 'Could not refresh your feed'
+                : isRefreshingFeed
+                  ? 'Refreshing your feed...'
+                : feedInitialLoadComplete
+                  ? 'Your feed is all caught up'
+                  : 'Loading your feed...'
+            }
+            description={
+              feedLoadError
+                ? 'Check your connection and try again.'
+                : 'Posts from your community will appear here.'
+            }
+            actionLabel={isRefreshingFeed
+              ? undefined
+              : feedLoadError
+                ? 'Try again'
+                : feedInitialLoadComplete
+                  ? 'Create a post'
+                  : undefined}
+            onAction={isRefreshingFeed
+              ? undefined
+              : feedLoadError
+                ? () => void refreshFeed()
+                : () => setIsComposerVisible(true)}
+          />
         }
+        ListFooterComponent={isLoadingMorePosts ? (
+          <FeedbackState
+            compact
+            loading
+            title="Loading more posts..."
+          />
+        ) : undefined}
         onViewableItemsChanged={onFeedViewableItemsChanged}
         viewabilityConfig={feedViewabilityConfig}
         removeClippedSubviews
@@ -1635,6 +1720,7 @@ export default function FeedScreen() {
           <FeedPostCard
             activeVideo={activeFeedVideoId === post.id}
             commentCount={String(engagementByPost[post.id]?.commentCount ?? post.comments)}
+            isDark={isDark}
             likeCount={String(engagementByPost[post.id]?.likeCount ?? post.likes)}
             liked={likedPosts.includes(post.id)}
             onLike={onFeedLike}
@@ -1648,6 +1734,13 @@ export default function FeedScreen() {
       />
 
       )}
+
+      {isReels && isLoadingMorePosts ? (
+        <View pointerEvents="none" style={styles.reelMoreLoading}>
+          <ActivityIndicator color={colors.white} size="small" />
+          <Text style={styles.reelMoreLoadingText}>Loading more reels...</Text>
+        </View>
+      ) : null}
 
       {newPostsCount > 0 ? (
         <Pressable
@@ -1719,20 +1812,27 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   header: {
     backgroundColor: colors.panel,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    borderBottomLeftRadius: 22,
+    borderBottomRightRadius: 22,
     paddingBottom: 15,
     shadowColor: '#203A62',
     shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
     elevation: 3,
   },
   darkHeader: {
-    backgroundColor: '#211A12',
+    backgroundColor: '#080808',
     shadowColor: '#000000',
     shadowOpacity: 0,
     elevation: 0,
+  },
+  headerGradient: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   reelsHeader: {
     position: 'absolute',
@@ -1952,33 +2052,6 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     gap: 19,
     flexGrow: 1,
   },
-  emptyFeed: {
-    flex: 1,
-    minHeight: 260,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    paddingHorizontal: 24,
-  },
-  emptyFeedTitle: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  emptyFeedButton: {
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 18,
-    borderRadius: 20,
-    backgroundColor: colors.blue,
-  },
-  emptyFeedButtonText: {
-    color: colors.white,
-    fontSize: 12,
-    fontWeight: '700',
-  },
   feedList: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1993,6 +2066,23 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: '#080808',
+  },
+  reelMoreLoading: {
+    position: 'absolute',
+    bottom: 96,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: 'rgba(8,8,8,0.84)',
+  },
+  reelMoreLoadingText: {
+    color: colors.white,
+    fontSize: 12,
+    fontWeight: '600',
   },
   reelPage: {
     width: '100%',
@@ -2094,26 +2184,47 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   animatedPost: {
     width: '100%',
-    marginBottom: 3,
-    borderRadius: 26,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 22,
     backgroundColor: colors.white,
-    shadowColor: '#203A62',
-    shadowOffset: { width: 0, height: 7 },
-    shadowOpacity: 0.1,
-    shadowRadius: 15,
-    elevation: 4,
+    shadowColor: '#17243A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.055,
+    shadowRadius: 11,
+    elevation: 2,
   },
   postCard: {
     width: '100%',
-    aspectRatio: 0.79,
-    overflow: 'hidden',
-    borderRadius: 26,
-    backgroundColor: colors.paleBlue,
+    borderRadius: 22,
+    backgroundColor: colors.white,
+  },
+  postHeader: {
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  authorIdentity: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  authorCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   postImageContainer: {
-    flex: 1,
-    justifyContent: 'space-between',
-    padding: 13,
+    aspectRatio: 0.9,
+    overflow: 'hidden',
+    marginHorizontal: 12,
+    borderRadius: 16,
+    backgroundColor: '#E9EEF5',
   },
   textOnlyPostContainer: {
     backgroundColor: '#36445A',
@@ -2125,36 +2236,10 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     bottom: 0,
     left: 0,
   },
-  postImage: {
-    borderRadius: 26,
-  },
-  imageShade: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  postTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  authorChip: {
-    maxWidth: '78%',
-    minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 28,
-    backgroundColor: 'rgba(20,32,49,0.62)',
-  },
   authorAvatar: {
-    width: 39,
-    height: 39,
-    marginRight: 9,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
   authorNameRow: {
     flexDirection: 'row',
@@ -2162,61 +2247,64 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     gap: 5,
   },
   authorName: {
-    color: colors.white,
-    fontSize: 12,
+    color: colors.ink,
+    fontSize: 13,
     fontWeight: '700',
   },
   verified: {
     color: colors.blue,
-    fontSize: 9,
+    fontSize: 8,
   },
   authorHandle: {
     marginTop: 3,
-    color: '#FFFFFF',
+    color: colors.muted,
     fontSize: 10,
   },
   moreButton: {
-    width: 42,
-    height: 42,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 18,
+    backgroundColor: colors.background,
   },
   postActions: {
-    position: 'absolute',
-    right: 11,
-    top: '25%',
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 17,
+    gap: 20,
   },
   postAction: {
-    minWidth: 39,
+    minHeight: 42,
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   actionCount: {
-    marginTop: -1,
-    color: colors.white,
-    fontSize: 10,
+    color: colors.muted,
+    fontSize: 11,
     fontWeight: '600',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowRadius: 4,
+  },
+  postFooter: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    paddingTop: 5,
   },
   postCaption: {
-    paddingRight: 35,
-    paddingBottom: 6,
-  },
-  captionRule: {
-    width: 32,
-    height: 3,
-    marginBottom: 7,
-    borderRadius: 2,
-    backgroundColor: colors.white,
+    paddingHorizontal: 15,
+    paddingBottom: 16,
   },
   captionText: {
-    color: colors.white,
+    color: colors.ink,
     fontSize: 12,
-    fontWeight: '600',
-    textShadowColor: 'rgba(0,0,0,0.55)',
-    textShadowRadius: 5,
+    lineHeight: 18,
+  },
+  captionAuthor: {
+    color: colors.ink,
+    fontWeight: '700',
   },
   notice: {
     position: 'absolute',

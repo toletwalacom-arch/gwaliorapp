@@ -3,7 +3,6 @@ import { useLocalSearchParams } from 'expo-router';
 import {
   AppState,
   BackHandler,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -17,12 +16,14 @@ import {
   View,
   type ScrollViewInstance,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { Image as ExpoImage } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
 import { SymbolView } from 'expo-symbols';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FeedBottomNav } from '@/components/feed-bottom-nav';
+import { FeedbackState } from '@/components/ui/feedback-state';
 import { createThemeAwareStyles, useAppColorScheme } from '@/hooks/app-theme';
 import { getCachedData, isCachedDataFresh, setCachedData } from '@/lib/data-cache';
 import {
@@ -35,6 +36,7 @@ import {
   type LocalMessageAttachment,
 } from '@/lib/messages';
 import { fetchProfileByUsername, searchProfiles } from '@/lib/profiles';
+import { supabase } from '@/lib/supabase';
 
 type Conversation = DirectConversation;
 type MessageAttachment = LocalMessageAttachment;
@@ -85,6 +87,7 @@ function mergeConversationLists(
 const filters = ['All', 'Unread'] as const;
 const threadPageSize = 15;
 type InboxFilter = (typeof filters)[number];
+let inboxRealtimeChannelSequence = 0;
 
 const emojis = [
   '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🥰',
@@ -110,7 +113,11 @@ export default function InboxScreen() {
   const cachedInbox = getCachedData<InboxCache>('inbox');
   const [conversations, setConversations] = useState<Conversation[]>(cachedInbox?.conversations ?? []);
   const [currentUserId, setCurrentUserId] = useState(cachedInbox?.userId ?? '');
-  const [isLoadingConversations, setIsLoadingConversations] = useState(!cachedInbox);
+  const [isLoadingConversations, setIsLoadingConversations] = useState(
+    !(cachedInbox?.conversations.length),
+  );
+  const [inboxLoadError, setInboxLoadError] = useState('');
+  const [inboxReloadKey, setInboxReloadKey] = useState(0);
   const [isRefreshingInbox, setIsRefreshingInbox] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [filter, setFilter] = useState<InboxFilter>('All');
@@ -126,6 +133,7 @@ export default function InboxScreen() {
   const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const isLoadingMoreConversationsRef = useRef(false);
+  const [isLoadingMoreConversations, setIsLoadingMoreConversations] = useState(false);
   const [hasMoreConversations, setHasMoreConversations] = useState(Boolean(cachedInbox?.nextCursor));
   const isLoadingOlderMessagesRef = useRef(false);
   const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(true);
@@ -205,7 +213,7 @@ export default function InboxScreen() {
     };
   }
 
-  function openConversation(conversationId: string) {
+  function openConversation(conversationId: string, forceRefresh = false) {
     selectedConversationIdRef.current = conversationId;
     setSelectedConversationId(conversationId);
     setComposing(false);
@@ -223,7 +231,7 @@ export default function InboxScreen() {
     setHasMoreOlderMessages((warmedConversation?.messages.length ?? 0) === threadPageSize);
     threadUserScrolledRef.current = false;
     lastThreadScrollYRef.current = 0;
-    if (!isCachedDataFresh(`inbox:thread:${conversationId}`, 30_000)) {
+    if (forceRefresh || !isCachedDataFresh(`inbox:thread:${conversationId}`, 30_000)) {
       void fetchConversationMessages(conversationId)
         .then((messages) => {
           const nextConversations = conversationsRef.current.map((conversation) =>
@@ -253,6 +261,7 @@ export default function InboxScreen() {
     const cursor = nextCursorRef.current;
     if (!cursor || isLoadingMoreConversationsRef.current) return;
     isLoadingMoreConversationsRef.current = true;
+    setIsLoadingMoreConversations(true);
     try {
       const result = await fetchDirectConversations({ before: cursor });
       const merged = mergeConversationLists(conversationsRef.current, result.conversations, { olderPage: true });
@@ -271,6 +280,7 @@ export default function InboxScreen() {
       showNotice(error instanceof Error ? error.message : 'Could not load older conversations.');
     } finally {
       isLoadingMoreConversationsRef.current = false;
+      setIsLoadingMoreConversations(false);
     }
   }
 
@@ -310,7 +320,8 @@ export default function InboxScreen() {
   useEffect(() => {
     let active = true;
     async function loadInbox() {
-      if (!getCachedData('inbox')) setIsLoadingConversations(true);
+      if (!conversationsRef.current.length) setIsLoadingConversations(true);
+      setInboxLoadError('');
       try {
         const [inbox, requestedProfile] = await Promise.all([
           refreshInbox(),
@@ -332,15 +343,18 @@ export default function InboxScreen() {
             : [toConversation(profile), ...conversationsRef.current];
           conversationsRef.current = nextConversations;
           setConversations(nextConversations);
-          openConversation(profile.id);
+          openConversation(profile.id, true);
         }
       } catch (error) {
-        if (active) showNotice(error instanceof Error ? error.message : 'Could not load messages.');
+        if (active) {
+          const message = error instanceof Error ? error.message : 'Could not load messages.';
+          setInboxLoadError(message);
+          showNotice(message);
+        }
       } finally {
         if (active) setIsLoadingConversations(false);
       }
     }
-
     void loadInbox();
     const refreshVisibleInbox = async () => {
       await refreshInbox();
@@ -350,6 +364,16 @@ export default function InboxScreen() {
         await refreshInbox();
       }
     };
+    const messageChannel = supabase
+      .channel(`direct-message-inbox:${Date.now()}:${++inboxRealtimeChannelSequence}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'direct_messages' },
+        () => {
+          if (active) void refreshVisibleInbox();
+        },
+      )
+      .subscribe();
     const refreshTimer = setInterval(async () => {
       if (AppState.currentState !== 'active') return;
       try {
@@ -370,10 +394,11 @@ export default function InboxScreen() {
     });
     return () => {
       active = false;
+      void supabase.removeChannel(messageChannel);
       clearInterval(refreshTimer);
       appStateSubscription.remove();
     };
-  }, [refreshInbox, requestedHandle]);
+  }, [inboxReloadKey, refreshInbox, requestedHandle]);
 
   useEffect(() => {
     if (!composing) return;
@@ -897,8 +922,9 @@ export default function InboxScreen() {
             })}
           </View>
 
-          <FlatList
+          <FlashList
             data={visibleConversations}
+            estimatedItemSize={82}
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshingInbox}
@@ -916,15 +942,31 @@ export default function InboxScreen() {
             onEndReached={() => void loadMoreConversations()}
             onEndReachedThreshold={0.5}
             ListEmptyComponent={
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyTitle}>
-                  {isLoadingConversations ? 'Loading messages...' : 'No conversations yet'}
-                </Text>
-                <Text style={styles.emptySubtitle}>
-                  {isLoadingConversations ? 'Your messages will appear here.' : 'Start a conversation with someone you know.'}
-                </Text>
-              </View>
+              <FeedbackState
+                loading={isLoadingConversations}
+                title={
+                  isLoadingConversations
+                    ? 'Loading messages...'
+                    : inboxLoadError
+                      ? 'Could not load messages'
+                      : 'No conversations yet'
+                }
+                description={
+                  inboxLoadError
+                    ? 'Check your connection and try again.'
+                    : 'Start a conversation with someone you know.'
+                }
+                actionLabel={!isLoadingConversations && inboxLoadError ? 'Try again' : undefined}
+                onAction={() => {
+                  setIsLoadingConversations(true);
+                  setInboxLoadError('');
+                  setInboxReloadKey((current) => current + 1);
+                }}
+              />
             }
+            ListFooterComponent={isLoadingMoreConversations ? (
+              <FeedbackState compact loading title="Loading more conversations..." />
+            ) : undefined}
             ListHeaderComponent={
               <>
                 {onlineFriends.length > 0 ? (
@@ -1413,20 +1455,6 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     color: '#AD6A19',
     fontSize: 9,
     fontWeight: '600',
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingTop: 38,
-  },
-  emptyTitle: {
-    color: colors.ink,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  emptySubtitle: {
-    marginTop: 6,
-    color: colors.muted,
-    fontSize: 11,
   },
   composeHeader: {
     minHeight: 58,

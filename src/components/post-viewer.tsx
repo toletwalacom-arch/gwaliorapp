@@ -276,6 +276,7 @@ export function PostViewer({
                         <PostVideo
                           active={activePostId === item.id}
                           muted={false}
+                          posterUri={item.image !== item.videoUrl ? item.image : undefined}
                           uri={item.videoUrl}
                           style={StyleSheet.absoluteFill}
                         />

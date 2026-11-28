@@ -1,6 +1,7 @@
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 export type PostVisibility = 'all' | 'friends' | 'private' | 'selected';
 
@@ -111,6 +112,26 @@ async function readMedia(uri: string) {
     return response.arrayBuffer();
   }
   return new File(uri).arrayBuffer();
+}
+
+async function prepareImageForUpload(media: PostMediaFile) {
+  if (!media.mimeType.startsWith('image/') || Platform.OS === 'web') {
+    return media.uri;
+  }
+  try {
+    const context = ImageManipulator.manipulate(media.uri, {
+      maxWidth: 1920,
+      maxHeight: 1920,
+    });
+    const rendered = await context.renderAsync();
+    const result = await rendered.saveAsync({
+      compress: 0.82,
+      format: SaveFormat.JPEG,
+    });
+    return result.uri;
+  } catch {
+    return media.uri;
+  }
 }
 
 export async function fetchPublishedPosts(
@@ -234,6 +255,7 @@ export async function publishPost(input: NewPostInput) {
       latitude: input.latitude,
       longitude: input.longitude,
       allow_bookmarks: input.allowBookmarks,
+      published: input.media.length === 0,
     })
     .select('id, author_id')
     .single();
@@ -242,33 +264,40 @@ export async function publishPost(input: NewPostInput) {
     throw new Error(`Could not create the post: ${formatSupabaseError(insertError)}`);
   }
 
+  if (input.media.length === 0) {
+    return post.id;
+  }
+
   const uploadedPaths: string[] = [];
   try {
-    const savedMedia: { name: string; mimeType: string; path: string }[] = [];
-
-    for (const [index, media] of input.media.entries()) {
+    const uploadBatch = await Promise.all(input.media.map(async (media, index) => {
       const safeName = media.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const path = `${post.author_id}/${post.id}/${Date.now()}-${index}-${safeName}`;
       uploadedPaths.push(path);
 
-      const fileBody = await readMedia(media.uri);
+      const uploadUri = await prepareImageForUpload(media);
+      const fileBody = await readMedia(uploadUri);
       const { error: uploadError } = await supabase.storage
         .from('post-media')
         .upload(path, fileBody, {
           cacheControl: '3600',
-          contentType: media.mimeType,
+          contentType: media.mimeType.startsWith('image/') ? 'image/jpeg' : media.mimeType,
           upsert: false,
         });
       if (uploadError) {
         throw new Error(`Could not upload ${media.name}: ${formatSupabaseError(uploadError)}`);
       }
 
-      savedMedia.push({ name: media.name, mimeType: media.mimeType, path });
-    }
+      return {
+        name: media.name,
+        mimeType: media.mimeType.startsWith('image/') ? 'image/jpeg' : media.mimeType,
+        path,
+      };
+    }));
 
     const { error: updateError } = await supabase
       .from('posts')
-      .update({ media: savedMedia, published: true })
+      .update({ media: uploadBatch, published: true })
       .eq('id', post.id);
     if (updateError) {
       throw new Error(`Could not finish publishing the post: ${formatSupabaseError(updateError)}`);

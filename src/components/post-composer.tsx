@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   BackHandler,
   KeyboardAvoidingView,
@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -20,6 +19,9 @@ import { ImageCropSheet } from '@/components/image-crop-sheet';
 import { PostVideo } from '@/components/post-video';
 import { publishPost as savePost, type PostMediaFile, type PostVisibility } from '@/lib/posts';
 import { supabase } from '@/lib/supabase';
+import { fetchProfileById } from '@/lib/profiles';
+import * as ImagePicker from 'expo-image-picker';
+import { useAppColorScheme } from '@/hooks/app-theme';
 
 type PostComposerProps = {
   visible: boolean;
@@ -44,19 +46,34 @@ type ComposerStep = 'select' | 'preview' | 'details';
 
 const maxMedia = 10;
 
-const audienceOptions: { value: Audience; title: string; description: string }[] = [
-  { value: 'all', title: 'For all', description: 'Anyone can see this post' },
-  { value: 'friends', title: 'Friends only', description: 'Share with your friends' },
-  { value: 'private', title: 'For me', description: 'Only you can see this post' },
-  { value: 'selected', title: 'Specify users', description: 'Choose up to 10 people' },
-];
-
 export function PostComposer({ visible, onClose, onPublished, topOffset }: PostComposerProps) {
+  const isDark = useAppColorScheme() === 'dark';
+  const themeColors = isDark
+    ? {
+        background: '#171717',
+        surface: '#242424',
+        surfaceRaised: '#2A2A2A',
+        text: '#F2F2F2',
+        muted: '#A8A8A8',
+        border: '#292929',
+        placeholder: '#777777',
+      }
+    : {
+        background: '#FFFFFF',
+        surface: '#F3F6FA',
+        surfaceRaised: '#FFFFFF',
+        text: '#202B3C',
+        muted: '#7C8798',
+        border: '#E5E9F0',
+        placeholder: '#98A3B4',
+      };
   const [caption, setCaption] = useState('');
   const [media, setMedia] = useState<PostMediaFile[]>([]);
   const [previewIndex, setPreviewIndex] = useState(0);
-  const [step, setStep] = useState<ComposerStep>('select');
+  const [step, setStep] = useState<ComposerStep>('details');
   const [editingImage, setEditingImage] = useState<PostMediaFile | null>(null);
+  const [profileName, setProfileName] = useState('Your profile');
+  const [profileAvatar, setProfileAvatar] = useState('');
   const [audience, setAudience] = useState<Audience>('all');
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [audienceUsers, setAudienceUsers] = useState<AudienceUser[]>([]);
@@ -69,7 +86,6 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
   const [allowBookmarks, setAllowBookmarks] = useState(true);
   const [message, setMessage] = useState('');
   const [isPublishing, setIsPublishing] = useState(false);
-  const pickerAttemptedRef = useRef(false);
 
   const chooseMedia = useCallback(async () => {
     setMessage('');
@@ -89,16 +105,18 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
           size: asset.size,
         }));
       } else {
-        const result = await File.pickFileAsync({
-          mimeTypes: ['image/*', 'video/*'],
-          multipleFiles: true,
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images', 'videos'],
+          allowsMultipleSelection: true,
+          selectionLimit: maxMedia,
+          quality: 1,
         });
         if (result.canceled) return;
-        selectedAssets = result.result.map((file) => ({
-          uri: file.uri,
-          name: file.name,
-          mimeType: file.type,
-          size: file.size,
+        selectedAssets = result.assets.map((asset) => ({
+          uri: asset.uri,
+          name: asset.fileName || `media-${Date.now()}`,
+          mimeType: asset.mimeType,
+          size: asset.fileSize,
         }));
       }
 
@@ -120,8 +138,9 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
         setMedia((current) => [...current, ...additions]);
         const nextPreviewIndex = media.length;
         setPreviewIndex(nextPreviewIndex);
-        setStep('preview');
-        setEditingImage(additions.find((item) => item.mimeType.startsWith('image/')) ?? null);
+        setStep((currentStep) => currentStep === 'preview' ? 'preview' : 'details');
+        const firstImage = additions.find((item) => item.mimeType.startsWith('image/'));
+        if (firstImage) setEditingImage(firstImage);
       }
       if (supportedMedia.length < selectedAssets.length) {
         setMessage('Some selected files are not supported.');
@@ -139,7 +158,7 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
     setMedia(remaining);
     if (!remaining.length) {
       setPreviewIndex(0);
-      setStep('select');
+      setStep('details');
     } else if (previewIndex > removedIndex) {
       setPreviewIndex(previewIndex - 1);
     } else if (previewIndex === removedIndex) {
@@ -183,7 +202,7 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
     setCaption('');
     setMedia([]);
     setPreviewIndex(0);
-    setStep('select');
+    setStep('details');
     setAudience('all');
     setSelectedUsers([]);
     setAudienceUsers([]);
@@ -194,15 +213,26 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
     setLocation(null);
     setAllowBookmarks(true);
     setMessage('');
-    pickerAttemptedRef.current = false;
     onClose();
   }
 
   useEffect(() => {
-    if (!visible || pickerAttemptedRef.current) return;
-    pickerAttemptedRef.current = true;
-    void chooseMedia();
-  }, [chooseMedia, visible]);
+    if (!visible) return;
+    let isMounted = true;
+    async function loadProfile() {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user || !isMounted) return;
+        const profile = await fetchProfileById(user.id);
+        if (!isMounted) return;
+        setProfileName(profile?.name || user.user_metadata.full_name || 'Your profile');
+        setProfileAvatar(profile?.avatar || '');
+      } catch {
+        if (isMounted) setProfileName('Your profile');
+      }
+    }
+    void loadProfile();
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -313,9 +343,24 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
   if (!visible || topOffset <= 0) return null;
 
   return (
-    <View style={[styles.overlay, { top: topOffset }]}>
+    <View style={[styles.overlay, { top: topOffset, backgroundColor: themeColors.background }]}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.flex}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { backgroundColor: themeColors.background }]}>
+          {step === 'details' ? (
+            <View style={[styles.postHeader, { borderBottomColor: themeColors.border }]}>
+              <Pressable accessibilityLabel="Close post composer" accessibilityRole="button" onPress={closeComposer} style={styles.backButton}>
+                <Text style={[styles.backButtonText, { color: themeColors.text }]}>‹</Text>
+              </Pressable>
+              <Text style={[styles.postHeaderTitle, { color: themeColors.text }]}>Create Post</Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!canPublish}
+                onPress={() => void publishPost()}
+                style={[styles.postHeaderButton, !canPublish && styles.disabled]}>
+                <Text style={styles.postHeaderButtonText}>{isPublishing ? 'Posting' : 'Post'}</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <ScrollView
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
@@ -323,164 +368,120 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
             style={styles.contentScroll}>
             {step === 'details' ? (
               <>
-            <TextInput
-              accessibilityLabel="Text of the post"
-              maxLength={500}
-              multiline
-              onChangeText={(text) => {
-                setCaption(text);
-                setMessage('');
-              }}
-              placeholder="Write a caption... Add hashtags here"
-              placeholderTextColor={colors.muted}
-              style={styles.captionInput}
-              textAlignVertical="top"
-              value={caption}
-            />
-
-            <View style={styles.sectionHeading}>
-              <View>
-                <Text style={styles.sectionTitle}>Add media</Text>
-                <Text style={styles.sectionDescription}>Add photos or videos to your post.</Text>
-              </View>
-              <Text style={styles.mediaCount}>{media.length}/{maxMedia}</Text>
-            </View>
-            <ScrollView horizontal contentContainerStyle={styles.mediaRow} showsHorizontalScrollIndicator={false}>
-              <Pressable
-                accessibilityLabel="Add media"
-                accessibilityRole="button"
-                disabled={media.length >= maxMedia}
-                onPress={() => void chooseMedia()}
-                style={[styles.addMediaButton, media.length >= maxMedia && styles.disabled]}>
-                <Text style={styles.addMediaPlus}>+</Text>
-              </Pressable>
-              {media.map((item) => {
-                const kind = item.mimeType?.split('/')[0];
-                return (
-                  <View key={item.uri} style={styles.mediaThumbnailWrap}>
-                    {kind === 'image' ? (
-                      <>
-                        <ExpoImage contentFit="cover" source={{ uri: item.uri }} style={styles.mediaThumbnail} />
-                        <Pressable
-                          accessibilityLabel={`Adjust framing for ${item.name}`}
-                          accessibilityRole="button"
-                          onPress={() => setEditingImage(item)}
-                          style={styles.adjustMediaButton}>
-                          <SymbolView
-                            name={{ ios: 'crop', android: 'crop', web: 'crop' }}
-                            size={13}
-                            tintColor="#FFFFFF"
-                          />
-                        </Pressable>
-                      </>
-                    ) : (
-                      <View style={[styles.mediaThumbnail, styles.mediaFileThumbnail]}>
-                        <SymbolView
-                          name={kind === 'video'
-                            ? { ios: 'video', android: 'videocam', web: 'videocam' }
-                            : { ios: 'music.note', android: 'music_note', web: 'music_note' }}
-                          size={22}
-                          tintColor={colors.blue}
-                        />
-                        <Text numberOfLines={1} style={styles.mediaFileName}>{item.name}</Text>
-                      </View>
-                    )}
-                    <Pressable
-                      accessibilityLabel={`Remove ${item.name}`}
-                      accessibilityRole="button"
-                      onPress={() => removeMedia(item.uri)}
-                      style={styles.removeMediaButton}>
-                      <Text style={styles.removeMediaText}>×</Text>
-                    </Pressable>
+                <View style={styles.profileRow}>
+                  {profileAvatar ? (
+                    <ExpoImage
+                      accessibilityLabel={`${profileName} profile photo`}
+                      contentFit="cover"
+                      source={{ uri: profileAvatar }}
+                      style={styles.profileAvatar}
+                    />
+                  ) : (
+                    <View style={styles.profileAvatar}>
+                      <Text style={styles.profileAvatarText}>{profileName.slice(0, 1).toUpperCase()}</Text>
+                    </View>
+                  )}
+                  <View style={styles.profileCopy}>
+                    <Text style={[styles.profileName, { color: themeColors.text }]}>{profileName}</Text>
+                    <View style={styles.visibilityPill}>
+                      <SymbolView name={{ ios: 'globe', android: 'public', web: 'public' }} size={11} tintColor={themeColors.muted} />
+                      <Text style={[styles.visibilityText, { color: themeColors.muted }]}>Public</Text>
+                      <Text style={[styles.visibilityChevron, { color: themeColors.muted }]}>⌄</Text>
+                    </View>
                   </View>
-                );
-              })}
-            </ScrollView>
+                </View>
 
-            <View style={styles.sectionHeading}>
-              <View>
-                <Text style={styles.sectionTitle}>Visibility</Text>
-                <Text style={styles.sectionDescription}>Choose who can see your post</Text>
-              </View>
-            </View>
-            <View style={styles.audienceCard}>
-              {audienceOptions.map((option) => (
-                <View key={option.value}>
-                  <Pressable
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: audience === option.value }}
-                    onPress={() => {
-                      setAudience(option.value);
-                      if (option.value === 'selected') setIsUserPickerVisible(true);
+                <View style={styles.captionWrap}>
+                  <TextInput
+                    accessibilityLabel="Text of the post"
+                    maxLength={500}
+                    multiline
+                    onChangeText={(text) => {
+                      setCaption(text);
+                      setMessage('');
                     }}
-                    style={styles.audienceOption}>
-                    <View style={[styles.radio, audience === option.value && styles.radioSelected]}>
-                      {audience === option.value ? <View style={styles.radioDot} /> : null}
-                    </View>
-                    <View style={styles.audienceCopy}>
-                      <Text style={styles.audienceTitle}>{option.title}</Text>
-                      <Text style={styles.audienceDescription}>
-                        {option.value === 'selected' && selectedUsers.length
-                          ? `${selectedUsers.length} people selected`
-                          : option.description}
-                      </Text>
-                    </View>
-                    {option.value === 'selected' ? (
-                      <Pressable
-                        accessibilityLabel="Select people for this post"
-                        accessibilityRole="button"
-                        onPress={() => {
-                          setAudience('selected');
-                          setIsUserPickerVisible(true);
-                        }}>
-                        <Text style={styles.setUsers}>Set users ›</Text>
-                      </Pressable>
-                    ) : null}
+                    placeholder="What's on your mind?"
+                    placeholderTextColor={themeColors.placeholder}
+                    style={[styles.darkCaptionInput, { color: themeColors.text }]}
+                    textAlignVertical="top"
+                    value={caption}
+                  />
+                  <Pressable accessibilityLabel="Add emoji" accessibilityRole="button" onPress={() => setCaption((current) => `${current}😊`)} style={styles.emojiButton}>
+                    <SymbolView name={{ ios: 'face.smiling', android: 'sentiment_satisfied', web: 'sentiment_satisfied' }} size={18} tintColor={themeColors.muted} />
                   </Pressable>
-                  {option.value !== 'selected' ? <View style={styles.audienceDivider} /> : null}
                 </View>
-              ))}
-            </View>
 
-            <View style={styles.toggleCard}>
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleIcon}>
-                  <SymbolView name={{ ios: 'location', android: 'location_on', web: 'location_on' }} size={15} tintColor={colors.muted} />
-                </View>
-                <Text style={styles.toggleLabel}>Use geolocation</Text>
-                <Switch
-                  disabled={isPublishing}
-                  onValueChange={(enabled) => void toggleLocation(enabled)}
-                  thumbColor={colors.panel}
-                  trackColor={{ false: '#D8DEE8', true: colors.purple }}
-                  value={includeLocation}
-                />
-              </View>
-              <View style={styles.toggleDivider} />
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleIcon}>
-                  <SymbolView name={{ ios: 'bookmark', android: 'bookmark_border', web: 'bookmark_border' }} size={15} tintColor={colors.muted} />
-                </View>
-                <Text style={styles.toggleLabel}>Allow adding to bookmarks</Text>
-                <Switch
-                  disabled={isPublishing}
-                  onValueChange={setAllowBookmarks}
-                  thumbColor={colors.panel}
-                  trackColor={{ false: '#D8DEE8', true: colors.purple }}
-                  value={allowBookmarks}
-                />
-              </View>
-            </View>
+                <ScrollView horizontal contentContainerStyle={styles.darkMediaRow} showsHorizontalScrollIndicator={false}>
+                  <Pressable
+                    accessibilityLabel="Add photos"
+                    accessibilityRole="button"
+                    disabled={media.length >= maxMedia}
+                    onPress={() => void chooseMedia()}
+                    style={[styles.darkAddMedia, { backgroundColor: themeColors.surface }, media.length >= maxMedia && styles.disabled]}>
+                    <Text style={[styles.darkAddMediaPlus, { color: themeColors.text }]}>+</Text>
+                    <Text style={[styles.darkAddMediaText, { color: themeColors.muted }]}>Add Photos</Text>
+                  </Pressable>
+                  {media.map((item) => (
+                    <View key={item.uri} style={styles.darkMediaThumbnailWrap}>
+                      {item.mimeType.startsWith('image/') ? (
+                        <ExpoImage contentFit="cover" source={{ uri: item.uri }} style={styles.darkMediaThumbnail} />
+                      ) : (
+                        <View style={[styles.darkMediaThumbnail, styles.darkMediaFile]}>
+                          <SymbolView name={{ ios: 'video', android: 'videocam', web: 'videocam' }} size={22} tintColor="#E7E7E7" />
+                        </View>
+                      )}
+                      <Pressable accessibilityLabel={`Remove ${item.name}`} accessibilityRole="button" onPress={() => removeMedia(item.uri)} style={styles.darkRemoveMedia}>
+                        <Text style={styles.darkRemoveMediaText}>×</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </ScrollView>
+                {media[0]?.mimeType.startsWith('image/') ? (
+                  <Pressable
+                    accessibilityLabel="Edit attached photo"
+                    accessibilityRole="button"
+                    onPress={() => setEditingImage(media[0])}
+                    style={styles.attachedPostImageWrap}>
+                    <ExpoImage contentFit="cover" source={{ uri: media[0].uri }} style={styles.attachedPostImage} />
+                    <View style={styles.attachedPostImageCaption}>
+                      <Text numberOfLines={1} style={styles.attachedPostImageText}>{caption || 'Gwalior'}</Text>
+                    </View>
+                  </Pressable>
+                ) : null}
 
-            {message ? (
-              <Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text>
-            ) : null}
+                <View style={[styles.darkOptions, { borderTopColor: themeColors.border }]}>
+                  <Pressable accessibilityRole="button" onPress={() => void toggleLocation(!includeLocation)} style={[styles.darkOptionRow, { borderTopColor: themeColors.border }]}>
+                    <SymbolView name={{ ios: 'location', android: 'location_on', web: 'location_on' }} size={19} tintColor="#7E9FCD" />
+                    <Text style={[styles.darkOptionText, { color: themeColors.text }]}>{includeLocation ? 'Location added' : 'Add Location'}</Text>
+                    {includeLocation ? <Text style={[styles.darkOptionValue, { color: themeColors.muted }]}>Added</Text> : <Text style={[styles.darkOptionChevron, { color: themeColors.muted }]}>›</Text>}
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => { setAudience('selected'); setIsUserPickerVisible(true); }} style={[styles.darkOptionRow, { borderTopColor: themeColors.border }]}>
+                    <SymbolView name={{ ios: 'person.2', android: 'group', web: 'group' }} size={19} tintColor="#BCA4FF" />
+                    <Text style={[styles.darkOptionText, { color: themeColors.text }]}>Tag People</Text>
+                    <Text style={[styles.darkOptionChevron, { color: themeColors.muted }]}>›</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => setCaption((current) => `${current}${current ? ' ' : ''}#`)} style={[styles.darkOptionRow, { borderTopColor: themeColors.border }]}>
+                    <SymbolView name={{ ios: 'number', android: 'tag', web: 'tag' }} size={19} tintColor="#73AEEA" />
+                    <Text style={[styles.darkOptionText, { color: themeColors.text }]}>Add Hashtags</Text>
+                    <Text style={[styles.darkOptionChevron, { color: themeColors.muted }]}>›</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => setAudience((current) => current === 'all' ? 'friends' : current === 'friends' ? 'private' : 'all')} style={[styles.darkOptionRow, { borderTopColor: themeColors.border }]}>
+                    <SymbolView name={{ ios: 'person.3', android: 'groups', web: 'groups' }} size={19} tintColor="#8FAFD9" />
+                    <Text style={[styles.darkOptionText, { color: themeColors.text }]}>Audience</Text>
+                    <Text style={[styles.darkOptionValue, { color: themeColors.muted }]}>{audience === 'all' ? 'Public' : audience === 'friends' ? 'Friends' : audience === 'private' ? 'Only me' : 'Selected'}</Text>
+                    <Text style={[styles.darkOptionChevron, { color: themeColors.muted }]}>›</Text>
+                  </Pressable>
+                </View>
+
+                {message ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text>
+                ) : null}
               </>
             ) : step === 'preview' ? (
               <>
                 <View style={styles.previewHeader}>
-                  <Text style={styles.previewTitle}>Preview your post</Text>
-                  <Text style={styles.sectionDescription}>Select a photo or video to preview it.</Text>
+                  <Text style={[styles.previewTitle, { color: themeColors.text }]}>Preview your post</Text>
+                  <Text style={[styles.sectionDescription, { color: themeColors.muted }]}>Select a photo or video to preview it.</Text>
                 </View>
                 {media[previewIndex] ? (
                   <View style={styles.previewFrame}>
@@ -548,11 +549,11 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
               </>
             ) : (
               <View style={styles.selectMedia}>
-                <View style={styles.selectMediaIcon}>
+                <View style={[styles.selectMediaIcon, { backgroundColor: themeColors.surface }]}>
                   <SymbolView name={{ ios: 'photo.on.rectangle.angled', android: 'perm_media', web: 'perm_media' }} size={42} tintColor={colors.blue} />
                 </View>
-                <Text style={styles.previewTitle}>Select photos or videos</Text>
-                <Text style={styles.sectionDescription}>Choose media from your device to start creating a post.</Text>
+                <Text style={[styles.previewTitle, { color: themeColors.text }]}>Select photos or videos</Text>
+                <Text style={[styles.sectionDescription, { color: themeColors.muted }]}>Choose media from your device to start creating a post.</Text>
                 <Pressable accessibilityRole="button" onPress={() => void chooseMedia()} style={styles.selectMediaButton}>
                   <Text style={styles.publishText}>Choose media</Text>
                 </Pressable>
@@ -563,39 +564,32 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
             )}
           </ScrollView>
 
-          <View style={styles.footer}>
-            <Text style={styles.footerHint}>
-              {step === 'details' ? 'Your post will appear in the community feed.' : 'Photos and videos are ready to preview before publishing.'}
-            </Text>
-            <View style={styles.footerActions}>
-              {step === 'details' ? (
-                <>
-                  <Pressable
-                    accessibilityLabel="Back to media preview"
-                    accessibilityRole="button"
-                    disabled={isPublishing}
-                    onPress={() => setStep(media.length ? 'preview' : 'select')}
-                    style={styles.cancelButton}>
-                    <Text style={styles.cancelText}>Back</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={!canPublish}
-                    onPress={() => void publishPost()}
-                    style={[styles.publishButton, !canPublish && styles.disabled]}>
-                    <Text style={styles.publishText}>{isPublishing ? 'Publishing...' : 'Publish'}</Text>
-                    <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={16} tintColor={colors.panel} />
-                  </Pressable>
-                </>
-              ) : (
+          <View style={[styles.footer, { backgroundColor: themeColors.background, borderTopColor: themeColors.border }]}>
+            {step === 'details' ? (
+              <View style={styles.darkToolbar}>
+                <Pressable accessibilityLabel="Add photos" accessibilityRole="button" onPress={() => void chooseMedia()} style={styles.darkToolButton}>
+                  <Text style={[styles.darkToolIcon, { color: themeColors.muted }]}>＋</Text>
+                </Pressable>
+                <Pressable accessibilityLabel="Add location" accessibilityRole="button" onPress={() => void toggleLocation(!includeLocation)} style={styles.darkToolButton}>
+                  <SymbolView name={{ ios: 'location', android: 'location_on', web: 'location_on' }} size={21} tintColor={themeColors.muted} />
+                </Pressable>
+                <Pressable accessibilityLabel="Add emoji" accessibilityRole="button" onPress={() => setCaption((current) => `${current}😊`)} style={styles.darkToolButton}>
+                  <SymbolView name={{ ios: 'face.smiling', android: 'sentiment_satisfied', web: 'sentiment_satisfied' }} size={21} tintColor={themeColors.muted} />
+                </Pressable>
+                <Pressable accessibilityLabel="Post options" accessibilityRole="button" onPress={() => setAudience((current) => current === 'all' ? 'friends' : current === 'friends' ? 'private' : 'all')} style={styles.darkToolButton}>
+                  <Text style={[styles.darkToolDots, { color: themeColors.muted }]}>•••</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.footerActions}>
                 <>
                   <Pressable
                     accessibilityLabel="Discard post draft"
                     accessibilityRole="button"
                     disabled={isPublishing}
                     onPress={closeComposer}
-                    style={styles.cancelButton}>
-                    <Text style={styles.cancelText}>Cancel</Text>
+                    style={[styles.cancelButton, { backgroundColor: themeColors.surfaceRaised, borderColor: themeColors.border }]}>
+                    <Text style={[styles.cancelText, { color: themeColors.text }]}>Cancel</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -606,8 +600,8 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
                     <SymbolView name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }} size={16} tintColor={colors.panel} />
                   </Pressable>
                 </>
-              )}
-            </View>
+              </View>
+            )}
           </View>
 
           {isUserPickerVisible ? (
@@ -617,11 +611,11 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
                 onPress={() => setIsUserPickerVisible(false)}
                 style={styles.userPickerBackdrop}
               />
-              <View style={styles.userPickerSheet}>
+              <View style={[styles.userPickerSheet, { backgroundColor: themeColors.background, borderTopColor: themeColors.border }]}>
                 <View style={styles.userPickerHeader}>
                   <View>
-                    <Text style={styles.userPickerTitle}>Specify users</Text>
-                    <Text style={styles.userPickerSubtitle}>
+                    <Text style={[styles.userPickerTitle, { color: themeColors.text }]}>Specify users</Text>
+                    <Text style={[styles.userPickerSubtitle, { color: themeColors.muted }]}>
                       Select up to 10 users · {selectedUsers.length} selected
                     </Text>
                   </View>
@@ -630,15 +624,15 @@ export function PostComposer({ visible, onClose, onPublished, topOffset }: PostC
                     accessibilityRole="button"
                     onPress={() => setIsUserPickerVisible(false)}
                     style={styles.closePickerButton}>
-                    <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={17} tintColor={colors.ink} />
+                    <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={17} tintColor={themeColors.text} />
                   </Pressable>
                 </View>
                 <TextInput
                   accessibilityLabel="Search users"
                   onChangeText={setUserSearch}
                   placeholder="Search"
-                  placeholderTextColor={colors.muted}
-                  style={styles.searchInput}
+                  placeholderTextColor={themeColors.placeholder}
+                  style={[styles.searchInput, { color: themeColors.text, backgroundColor: themeColors.surface, borderColor: themeColors.border }]}
                   value={userSearch}
                 />
                 <ScrollView>
@@ -714,14 +708,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     zIndex: 5,
-    backgroundColor: colors.background,
+    backgroundColor: '#171717',
   },
   flex: {
     flex: 1,
   },
   sheet: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: '#171717',
   },
   contentScroll: {
     flex: 1,
@@ -730,6 +724,231 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 22,
+  },
+  attachedPostImageWrap: {
+    height: 210,
+    marginTop: 10,
+    overflow: 'hidden',
+    borderRadius: 10,
+    backgroundColor: '#242424',
+  },
+  attachedPostImage: {
+    width: '100%',
+    height: '100%',
+  },
+  attachedPostImageCaption: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 8,
+  },
+  attachedPostImageText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    textShadowColor: '#000000',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  postHeader: {
+    height: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#292929',
+  },
+  backButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backButtonText: {
+    color: '#D5D5D5',
+    fontSize: 34,
+    lineHeight: 36,
+  },
+  postHeaderTitle: {
+    color: '#F2F2F2',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  postHeaderButton: {
+    minWidth: 58,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
+    backgroundColor: '#F5A13A',
+  },
+  postHeaderButtonText: {
+    color: '#171717',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  profileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  profileAvatar: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: '#D69A52',
+    backgroundColor: '#35435A',
+  },
+  profileAvatarText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  profileCopy: {
+    marginLeft: 9,
+  },
+  profileName: {
+    color: '#F4F4F4',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  visibilityPill: {
+    height: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+  },
+  visibilityText: {
+    color: '#BDBDBD',
+    fontSize: 10,
+  },
+  visibilityChevron: {
+    color: '#BDBDBD',
+    fontSize: 10,
+  },
+  captionWrap: {
+    position: 'relative',
+    minHeight: 150,
+  },
+  darkCaptionInput: {
+    minHeight: 150,
+    paddingTop: 18,
+    paddingRight: 38,
+    color: '#EFEFEF',
+    backgroundColor: 'transparent',
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  emojiButton: {
+    position: 'absolute',
+    right: 2,
+    top: 18,
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  darkMediaRow: {
+    alignItems: 'center',
+    gap: 9,
+    paddingVertical: 4,
+  },
+  darkAddMedia: {
+    width: 86,
+    height: 86,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 8,
+    backgroundColor: '#242424',
+  },
+  darkAddMediaPlus: {
+    color: '#DADADA',
+    fontSize: 25,
+    lineHeight: 27,
+  },
+  darkAddMediaText: {
+    color: '#BDBDBD',
+    fontSize: 9,
+  },
+  darkMediaThumbnailWrap: {
+    position: 'relative',
+    width: 86,
+    height: 86,
+  },
+  darkMediaThumbnail: {
+    width: 86,
+    height: 86,
+    borderRadius: 8,
+  },
+  darkMediaFile: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#242424',
+  },
+  darkRemoveMedia: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#5A5A5A',
+  },
+  darkRemoveMediaText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    lineHeight: 18,
+  },
+  darkOptions: {
+    marginTop: 10,
+  },
+  darkOptionRow: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    borderTopWidth: 1,
+    borderTopColor: '#292929',
+  },
+  darkOptionText: {
+    flex: 1,
+    color: '#D8D8D8',
+    fontSize: 12,
+  },
+  darkOptionValue: {
+    color: '#A8A8A8',
+    fontSize: 10,
+  },
+  darkOptionChevron: {
+    color: '#A8A8A8',
+    fontSize: 20,
+  },
+  darkToolbar: {
+    height: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  darkToolButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  darkToolIcon: {
+    color: '#A9A9A9',
+    fontSize: 24,
+  },
+  darkToolDots: {
+    color: '#A9A9A9',
+    fontSize: 14,
+    letterSpacing: 2,
   },
   captionInput: {
     minHeight: 112,
@@ -1048,9 +1267,10 @@ const styles = StyleSheet.create({
   },
   footer: {
     paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: colors.background,
+    paddingBottom: 8,
+    backgroundColor: '#171717',
+    borderTopWidth: 1,
+    borderTopColor: '#292929',
   },
   footerHint: {
     marginBottom: 9,
@@ -1094,6 +1314,157 @@ const styles = StyleSheet.create({
     color: colors.panel,
     fontSize: 11,
     fontWeight: '700',
+  },
+  galleryOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 3,
+    backgroundColor: '#0B0D16',
+  },
+  galleryHeader: {
+    height: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+  },
+  galleryHeaderButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  galleryHeaderSpacer: {
+    width: 44,
+  },
+  galleryCloseText: {
+    color: '#FFFFFF',
+    fontSize: 28,
+    lineHeight: 30,
+  },
+  galleryTabs: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+  },
+  galleryTab: {
+    height: 44,
+    minWidth: 58,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  galleryTabText: {
+    color: '#B0B0B0',
+    fontSize: 13,
+  },
+  galleryTabTextActive: {
+    color: '#FFFFFF',
+  },
+  galleryTabIndicator: {
+    position: 'absolute',
+    bottom: 4,
+    width: 34,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#F5A13A',
+  },
+  galleryGrid: {
+    paddingBottom: 72,
+  },
+  galleryScroll: {
+    flex: 1,
+  },
+  galleryGridRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 3,
+  },
+  galleryTile: {
+    position: 'relative',
+  },
+  galleryTileImage: {
+    width: '100%',
+    height: '100%',
+  },
+  gallerySelectedBadge: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#F5A13A',
+  },
+  gallerySelectedText: {
+    color: '#171717',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  galleryUncheckedBadge: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 19,
+    height: 19,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    borderRadius: 10,
+  },
+  galleryVideoBadge: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+  },
+  galleryVideoText: {
+    color: '#FFFFFF',
+    fontSize: 8,
+    fontWeight: '700',
+  },
+  galleryState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  galleryStateText: {
+    color: '#C0C0C0',
+    fontSize: 12,
+  },
+  galleryFooter: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    left: 0,
+    height: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#292929',
+    backgroundColor: '#0B0D16',
+  },
+  galleryCount: {
+    color: '#FFFFFF',
+    fontSize: 12,
+  },
+  galleryNextButton: {
+    width: 84,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 19,
+    backgroundColor: '#F5A13A',
+  },
+  galleryNextText: {
+    color: '#171717',
+    fontSize: 12,
+    fontWeight: '800',
   },
   userPickerOverlay: {
     position: 'absolute',

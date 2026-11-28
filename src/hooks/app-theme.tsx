@@ -86,7 +86,7 @@ export function AppThemeProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!settingsLoaded) return;
 
-    Appearance.setColorScheme(colorScheme);
+    if (Platform.OS !== 'web') Appearance.setColorScheme(colorScheme);
     const preferences: [string, string][] = [
       [THEME_STORAGE_KEY, colorScheme],
       [TEXT_SIZE_STORAGE_KEY, textSize],

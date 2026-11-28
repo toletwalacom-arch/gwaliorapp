@@ -124,6 +124,7 @@ async function registerForPushNotifications() {
     Platform.OS === 'web'
     || !Device.isDevice
     || Constants.appOwnership === 'expo'
+    || Constants.executionEnvironment === 'storeClient'
   ) return;
 
   try {

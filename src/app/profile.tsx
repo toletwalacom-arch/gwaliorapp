@@ -1461,7 +1461,7 @@ export default function ProfileScreen() {
                 disabled={isFollowBusy || !profileOwnerId}
                 onPress={() => void handleFollowProfile()}
                 style={[styles.editButton, isFollowingProfile && styles.followingProfileButton]}>
-                <Text style={styles.editText}>
+                <Text style={[styles.editText, isFollowingProfile && styles.followingEditText]}>
                   {isFollowBusy ? 'Please wait...' : isFollowingProfile ? 'Following' : 'Follow'}
                 </Text>
               </Pressable>
@@ -1805,8 +1805,10 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     paddingBottom: 112,
   },
   cover: {
-    height: 174,
+    height: 204,
     overflow: 'hidden',
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
     backgroundColor: colors.panel,
   },
   coverImage: {
@@ -1858,19 +1860,24 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     paddingHorizontal: 20,
   },
   avatarFrame: {
-    width: 92,
-    height: 92,
-    marginTop: -45,
-    borderWidth: 3,
+    width: 100,
+    height: 100,
+    marginTop: -50,
+    borderWidth: 4,
     borderColor: colors.background,
-    borderRadius: 47,
+    borderRadius: 51,
     backgroundColor: colors.panel,
     zIndex: 1,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 5,
   },
   avatar: {
     width: '100%',
     height: '100%',
-    borderRadius: 45,
+    borderRadius: 47,
   },
   addStoryButton: {
     position: 'absolute',
@@ -1894,34 +1901,40 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 10,
+    gap: 10,
+    marginTop: 12,
   },
   name: {
+    flexShrink: 1,
     color: colors.white,
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 19,
+    fontWeight: '700',
   },
   editButton: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: '#393939',
-    borderRadius: 12,
-    backgroundColor: '#252525',
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 15,
+    borderRadius: 17,
+    backgroundColor: colors.accent,
   },
   followingProfileButton: {
-    backgroundColor: '#343434',
+    borderWidth: 1,
+    borderColor: '#3A3A3A',
+    backgroundColor: '#222222',
   },
   editText: {
-    color: '#E4E4E4',
-    fontSize: 10,
-    fontWeight: '600',
+    color: '#2A1B0A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  followingEditText: {
+    color: '#F0F2F5',
   },
   profileHandle: {
     marginTop: 4,
     color: colors.muted,
-    fontSize: 11,
+    fontSize: 12,
   },
   profileEmail: {
     marginTop: 4,
@@ -1935,17 +1948,23 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     textAlign: 'center',
   },
   bio: {
-    marginTop: 7,
+    maxWidth: 360,
+    marginTop: 9,
     color: '#B9B9B9',
-    fontSize: 10,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 17,
     textAlign: 'center',
   },
   statsRow: {
     width: '100%',
     flexDirection: 'row',
-    marginTop: 18,
-    marginBottom: 17,
+    marginTop: 20,
+    marginBottom: 18,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: '#262626',
+    borderRadius: 16,
+    backgroundColor: colors.panel,
   },
   stat: {
     flex: 1,
@@ -1957,17 +1976,17 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   statValue: {
     color: colors.white,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
   },
   statLabel: {
     marginTop: 4,
     color: colors.muted,
-    fontSize: 9,
+    fontSize: 10,
   },
   mediaTabs: {
     width: '100%',
-    height: 44,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
@@ -1985,8 +2004,8 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     right: 0,
     bottom: -1,
     left: 0,
-    height: 2,
-    borderRadius: 1,
+    height: 3,
+    borderRadius: 2,
     backgroundColor: colors.accent,
   },
   gallery: {
@@ -2018,7 +2037,7 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     aspectRatio: 1,
     position: 'relative',
     overflow: 'hidden',
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: colors.panel,
   },
   mediaPressable: {

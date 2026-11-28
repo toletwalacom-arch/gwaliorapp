@@ -21,6 +21,15 @@ import {
 } from '@/lib/profiles';
 import { writePersistedProfileSnapshot } from '@/lib/persisted-profile-cache';
 import { supabase } from '@/lib/supabase';
+import {
+  fetchMarketplaceListings,
+  fetchSavedMarketplaceListingIds,
+  type MarketplaceKind,
+} from '@/lib/marketplace';
+import {
+  readPersistedMarketplaceListings,
+  writePersistedMarketplaceListings,
+} from '@/lib/persisted-marketplace-cache';
 
 const pageSize = 8;
 const discoverPageSize = 12;
@@ -272,6 +281,44 @@ async function preloadDiscover(generation: number) {
   );
 }
 
+function marketplaceCacheKey(kind?: MarketplaceKind) {
+  return `marketplace:listings:${kind ?? 'recommended'}`;
+}
+
+async function preloadMarketplace(generation: number) {
+  const tabs: (MarketplaceKind | undefined)[] = [undefined, 'product', 'job', 'service'];
+  const cachedListings = await Promise.all(
+    tabs.map(async (kind) => ({
+      kind,
+      listings: await readPersistedMarketplaceListings(kind),
+    })),
+  );
+  if (generation !== preloadGeneration) return;
+  for (const { kind, listings } of cachedListings) {
+    if (listings.length) setCachedData(marketplaceCacheKey(kind), listings);
+  }
+
+  await Promise.all([
+    fetchSavedMarketplaceListingIds().then((savedIds) => {
+      if (generation === preloadGeneration) {
+        setCachedData('marketplace:saved-listing-ids', savedIds);
+      }
+    }).catch((error: unknown) => {
+      console.warn('Could not preload marketplace saved listings.', error);
+    }),
+    ...tabs.map(async (kind) => {
+      try {
+        const listings = await fetchMarketplaceListings({ kind, limit: 60 });
+        if (generation !== preloadGeneration) return;
+        setCachedData(marketplaceCacheKey(kind), listings);
+        void writePersistedMarketplaceListings(listings, kind);
+      } catch (error) {
+        console.warn(`Could not preload marketplace ${kind ?? 'recommended'} listings.`, error);
+      }
+    }),
+  ]);
+}
+
 export function resetAppPreload() {
   preloadGeneration += 1;
   activePreload = undefined;
@@ -294,6 +341,9 @@ export function preloadAppScreens() {
       ),
       preloadDiscover(generation).catch((error: unknown) =>
         console.warn('Could not preload the discover screen.', error),
+      ),
+      preloadMarketplace(generation).catch((error: unknown) =>
+        console.warn('Could not preload the marketplace screen.', error),
       ),
     ]).then(() => undefined);
     activePreload = { userId, promise: preload };

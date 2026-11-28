@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -18,15 +19,15 @@ import { supabase } from '@/lib/supabase';
 type ScreenMode = 'sign-in' | 'create-account' | 'forgot-password' | 'verify-otp';
 
 const colors = {
-  background: '#FFFFFF',
+  background: '#F6F8FC',
   surface: '#FFFFFF',
   ink: '#17243A',
-  muted: '#727F92',
+  muted: '#77849A',
   forest: '#246BDE',
-  forestLight: '#5795F2',
-  orange: '#74A9F5',
-  border: '#E1E9F4',
+  orange: '#D5A45C',
+  border: '#E5ECF5',
   error: '#C34855',
+  success: '#21845A',
 };
 
 export default function HomeScreen() {
@@ -40,6 +41,7 @@ export default function HomeScreen() {
   const [otp, setOtp] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [notice, setNotice] = useState('');
+  const [noticeIsSuccess, setNoticeIsSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -84,11 +86,13 @@ export default function HomeScreen() {
   function changeMode(nextMode: ScreenMode) {
     setMode(nextMode);
     setNotice('');
+    setNoticeIsSuccess(false);
   }
 
   async function handleSubmit() {
     if (isSubmitting) return;
     setNotice('');
+    setNoticeIsSuccess(false);
     if (isCreateAccount && !name.trim()) {
       setNotice('Please enter your name.');
       return;
@@ -162,10 +166,12 @@ export default function HomeScreen() {
         }
         setMode('verify-otp');
         setNotice('A 6-digit verification code has been sent to your email.');
+        setNoticeIsSuccess(true);
       } else {
         const { error } = await supabase.auth.resetPasswordForEmail(email);
         if (error) throw error;
         setNotice('If an account exists for that email, password reset instructions are on the way.');
+        setNoticeIsSuccess(true);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -183,6 +189,7 @@ export default function HomeScreen() {
   async function handleResendOtp() {
     if (isSubmitting) return;
     setNotice('');
+    setNoticeIsSuccess(false);
     setIsSubmitting(true);
     try {
       const { error } = await supabase.auth.resend({
@@ -191,6 +198,7 @@ export default function HomeScreen() {
       });
       if (error) throw error;
       setNotice('A new verification code has been sent to your email.');
+      setNoticeIsSuccess(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Unable to resend the code. Please try again.');
     } finally {
@@ -207,7 +215,7 @@ export default function HomeScreen() {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          <View style={styles.card}>
+          <View style={styles.content}>
             <View style={styles.hero}>
               <View style={styles.brandRow}>
                 <View style={styles.brandMark}>
@@ -215,9 +223,12 @@ export default function HomeScreen() {
                   <View style={styles.brandMarkLine} />
                   <View style={styles.brandMarkDotSmall} />
                 </View>
-                <Text style={styles.brandName}>
-                  gwalior<Text style={styles.brandNameAccent}>wale</Text>
-                </Text>
+                <View style={styles.brandCopy}>
+                  <Text style={styles.brandName}>
+                    gwalior<Text style={styles.brandNameAccent}>wale</Text>
+                  </Text>
+                  <Text style={styles.brandTagline}>YOUR CITY, YOUR COMMUNITY</Text>
+                </View>
               </View>
             </View>
 
@@ -234,12 +245,8 @@ export default function HomeScreen() {
                 </Pressable>
               )}
 
-              <Text style={styles.title}>
-                {isSignIn ? 'Welcome Back to\nGwaliorwale!' : title}
-              </Text>
-              {!isSignIn && (
-                <Text style={styles.description}>{description}</Text>
-              )}
+              <Text style={styles.title}>{isSignIn ? 'Welcome back' : title}</Text>
+              <Text style={styles.description}>{description}</Text>
 
               {isCreateAccount && (
                 <View style={styles.fieldGroup}>
@@ -342,7 +349,9 @@ export default function HomeScreen() {
               )}
 
               {notice ? (
-                <Text accessibilityLiveRegion="polite" style={styles.notice}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.notice, noticeIsSuccess && styles.noticeSuccess]}>
                   {notice}
                 </Text>
               ) : null}
@@ -355,18 +364,25 @@ export default function HomeScreen() {
                   styles.primaryButton,
                   (pressed || isSubmitting) && styles.pressed,
                 ]}>
-                <Text style={styles.primaryButtonText}>
-                  {isSubmitting
-                    ? 'Please wait...'
-                    : isSignIn
-                      ? 'Sign in'
-                      : isCreateAccount
-                        ? 'Create account'
-                        : isVerifyOtp
-                          ? 'Verify email'
-                          : 'Send reset link'}
-                </Text>
-                <Text style={styles.buttonArrow}>→</Text>
+                {isSubmitting ? (
+                  <View style={styles.submitBusy}>
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <Text style={styles.primaryButtonText}>Please wait...</Text>
+                  </View>
+                ) : (
+                  <>
+                    <Text style={styles.primaryButtonText}>
+                      {isSignIn
+                        ? 'Sign in'
+                        : isCreateAccount
+                          ? 'Create account'
+                          : isVerifyOtp
+                            ? 'Verify email'
+                            : 'Send reset link'}
+                    </Text>
+                    <Text style={styles.buttonArrow}>→</Text>
+                  </>
+                )}
               </Pressable>
 
               {isVerifyOtp && (
@@ -389,28 +405,12 @@ export default function HomeScreen() {
               )}
 
               {isSignIn && (
-                <>
-                  <View style={styles.divider}>
-                    <View style={styles.dividerLine} />
-                    <Text style={styles.dividerText}>or continue with</Text>
-                    <View style={styles.dividerLine} />
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setNotice('Google sign-in is not connected yet. Please check back soon.')}
-                    style={({ pressed }) => [styles.googleButton, pressed && styles.pressed]}>
-                    <View style={styles.googleIcon}>
-                      <Text style={styles.googleG}>G</Text>
-                    </View>
-                    <Text style={styles.googleButtonText}>Continue with Google</Text>
+                <View style={styles.signupPrompt}>
+                  <Text style={styles.signupText}>New around here? </Text>
+                  <Pressable accessibilityRole="button" onPress={() => changeMode('create-account')}>
+                    <Text style={styles.inlineLink}>Create an account</Text>
                   </Pressable>
-                  <View style={styles.signupPrompt}>
-                    <Text style={styles.signupText}>New around here? </Text>
-                    <Pressable accessibilityRole="button" onPress={() => changeMode('create-account')}>
-                      <Text style={styles.inlineLink}>Create an account</Text>
-                    </Pressable>
-                  </View>
-                </>
+                </View>
               )}
 
               {isCreateAccount && (
@@ -450,32 +450,32 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 20,
+    paddingHorizontal: 22,
+    paddingVertical: 28,
   },
-  card: {
+  content: {
     width: '100%',
-    maxWidth: 420,
-    overflow: 'hidden',
-    borderRadius: 0,
-    backgroundColor: colors.surface,
+    maxWidth: 440,
   },
   hero: {
-    height: 114,
-    overflow: 'hidden',
-    alignItems: 'center',
+    minHeight: 116,
+    alignItems: 'flex-start',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
+    paddingHorizontal: 28,
+    backgroundColor: 'transparent',
   },
   brandRow: {
-    flexDirection: 'column',
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 12,
+  },
+  brandCopy: {
+    gap: 3,
   },
   brandMark: {
-    width: 39,
-    height: 34,
-    borderRadius: 11,
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.forest,
@@ -508,17 +508,23 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   brandName: {
     color: colors.ink,
-    fontSize: 19,
+    fontSize: 20,
     fontWeight: '700',
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
   },
   brandNameAccent: {
     color: colors.forest,
   },
+  brandTagline: {
+    color: colors.muted,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.1,
+  },
   form: {
     paddingHorizontal: 28,
-    paddingTop: 12,
-    paddingBottom: 20,
+    paddingTop: 8,
+    paddingBottom: 28,
   },
   backLink: {
     flexDirection: 'row',
@@ -539,22 +545,22 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   title: {
     color: colors.ink,
-    fontSize: 24,
-    lineHeight: 30,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '700',
-    letterSpacing: -0.4,
-    textAlign: 'center',
+    letterSpacing: -0.8,
+    textAlign: 'left',
   },
   description: {
     marginTop: 8,
-    marginBottom: 23,
+    marginBottom: 24,
     color: colors.muted,
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'left',
   },
   fieldGroup: {
-    marginBottom: 13,
+    marginBottom: 16,
   },
   labelRow: {
     flexDirection: 'row',
@@ -566,37 +572,37 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     marginBottom: 8,
     color: colors.ink,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   labelInRow: {
     marginBottom: 0,
   },
   input: {
-    height: 50,
+    height: 52,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 25,
-    paddingHorizontal: 17,
+    borderRadius: 12,
+    paddingHorizontal: 15,
     color: colors.ink,
-    backgroundColor: '#F5F8FC',
-    fontSize: 13,
+    backgroundColor: '#F8FAFC',
+    fontSize: 14,
   },
   passwordBox: {
-    height: 50,
+    height: 52,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 25,
-    paddingHorizontal: 17,
-    backgroundColor: '#F5F8FC',
+    borderRadius: 12,
+    paddingHorizontal: 15,
+    backgroundColor: '#F8FAFC',
   },
   passwordInput: {
     flex: 1,
     height: '100%',
     padding: 0,
     color: colors.ink,
-    fontSize: 13,
+    fontSize: 14,
   },
   showPassword: {
     paddingLeft: 10,
@@ -616,17 +622,33 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   notice: {
     marginTop: -4,
     marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#F2DADA',
+    borderRadius: 12,
+    backgroundColor: '#FFF3F3',
     color: colors.error,
     fontSize: 12,
     lineHeight: 17,
   },
+  noticeSuccess: {
+    borderColor: '#CDEBD9',
+    backgroundColor: '#EEFAF3',
+    color: colors.success,
+  },
   primaryButton: {
-    minHeight: 50,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 25,
+    borderRadius: 13,
     backgroundColor: colors.forest,
+    shadowColor: colors.forest,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 2,
   },
   primaryButtonText: {
     color: '#FFFFFF',
@@ -640,50 +662,13 @@ const styles = createThemeAwareStyles(StyleSheet.create({
     fontSize: 18,
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.88,
+    transform: [{ scale: 0.99 }],
   },
-  divider: {
+  submitBusy: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginTop: 19,
-    marginBottom: 15,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: colors.border,
-  },
-  dividerText: {
-    color: '#9691AA',
-    fontSize: 10,
-  },
-  googleButton: {
-    minHeight: 47,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 13,
-    backgroundColor: colors.surface,
-  },
-  googleIcon: {
-    width: 19,
-    height: 19,
-    marginRight: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  googleG: {
-    color: '#4285F4',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  googleButtonText: {
-    color: colors.ink,
-    fontSize: 12,
-    fontWeight: '600',
+    gap: 9,
   },
   signupPrompt: {
     flexDirection: 'row',
@@ -704,13 +689,13 @@ const styles = createThemeAwareStyles(StyleSheet.create({
   },
   footer: {
     marginTop: 23,
-    color: '#9994AA',
+    color: colors.muted,
     fontSize: 10,
     textAlign: 'center',
   },
   bottomNote: {
-    marginTop: 17,
-    color: '#8E88A5',
+    marginTop: 20,
+    color: colors.muted,
     fontSize: 9,
     fontWeight: '600',
     letterSpacing: 1.5,

@@ -9,6 +9,7 @@ import { resetAppPreload } from '@/lib/app-preload';
 import { clearPersistedFeedSnapshot } from '@/lib/persisted-feed-cache';
 import { clearPersistedProfileSnapshots } from '@/lib/persisted-profile-cache';
 import { supabase } from '@/lib/supabase';
+import { MarketplaceCreateProvider } from '@/components/marketplace-create-sheet';
 
 function AppNavigation() {
   const colorScheme = useAppColorScheme();
@@ -28,7 +29,9 @@ function AppNavigation() {
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <NotificationProvider>
-        <Stack screenOptions={{ headerShown: false, animation: 'fade', freezeOnBlur: true }} />
+        <MarketplaceCreateProvider>
+          <Stack screenOptions={{ headerShown: false, animation: 'fade', freezeOnBlur: true }} />
+        </MarketplaceCreateProvider>
       </NotificationProvider>
     </ThemeProvider>
   );
